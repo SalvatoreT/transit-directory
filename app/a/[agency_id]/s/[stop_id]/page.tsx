@@ -124,6 +124,7 @@ export default async function StopPage({
                       </a>
                       <a
                         href={`/a/${agency_id}/t/${dep.trip_id}`}
+                        rel="nofollow"
                         className={styles.headsignLink}
                       >
                         {dep.trip_headsign}

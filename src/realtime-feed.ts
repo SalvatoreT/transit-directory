@@ -1,5 +1,4 @@
 import { env } from "cloudflare:workers";
-import { cache } from "react";
 import { transit_realtime } from "./gtfs-realtime";
 import {
   buildRealtimeMap,
@@ -29,6 +28,13 @@ export interface RealtimeFeedStatus {
   httpStatus: number | null;
   // Earliest on-demand refresh at this cache location.
   nextCheckAt?: string;
+}
+
+// Persists raw feed responses across restarts. The Cache API satisfies this,
+// and RealtimeFeedObject supplies Durable Object storage.
+export interface SnapshotStore {
+  match(key: Request): Promise<Response | undefined>;
+  put(key: Request, value: Response): Promise<void>;
 }
 
 interface Snapshot {
@@ -142,7 +148,7 @@ function refreshIntervalSeconds(response: Response): number {
 }
 
 async function readCachedSnapshot(
-  store: Cache,
+  store: SnapshotStore,
   key: Request,
   agencyId: string,
 ): Promise<Snapshot | undefined> {
@@ -177,10 +183,15 @@ async function readCachedSnapshot(
   );
 }
 
-async function loadSnapshot(agencyId: string): Promise<Snapshot> {
-  const store = await globalThis.caches
-    ?.open("tripupdates")
-    .catch(() => undefined);
+async function openEdgeCache(): Promise<SnapshotStore | undefined> {
+  return globalThis.caches?.open("tripupdates");
+}
+
+async function loadSnapshot(
+  agencyId: string,
+  openStore: () => Promise<SnapshotStore | undefined>,
+): Promise<Snapshot> {
+  const store = await openStore().catch(() => undefined);
   const key = new Request(
     `https://transit.directory/.internal/tripupdates?agency=${encodeURIComponent(agencyId)}`,
   );
@@ -263,29 +274,31 @@ async function loadSnapshot(agencyId: string): Promise<Snapshot> {
   return snapshot;
 }
 
-export const getRealtimeSnapshot = cache(
-  async (agencyId = "RG"): Promise<Pick<Snapshot, "updates" | "realtime">> => {
-    if (!env.API_KEY_511)
-      return {
-        updates: new Map(),
-        realtime: {
-          status: "unconfigured",
-          httpStatus: null,
-          sourceUpdatedAt: null,
-        },
-      };
-    const snapshot = freshSnapshot(agencyId) ?? (await loadSnapshot(agencyId));
-    if (snapshot.validUntil > Date.now())
-      return { updates: snapshot.updates, realtime: snapshot.realtime };
+export async function getRealtimeSnapshot(
+  agencyId = "RG",
+  openStore = openEdgeCache,
+): Promise<Pick<Snapshot, "updates" | "realtime">> {
+  if (!env.API_KEY_511)
     return {
       updates: new Map(),
-      realtime:
-        snapshot.realtime.status === "available"
-          ? { ...snapshot.realtime, status: "stale" }
-          : snapshot.realtime,
+      realtime: {
+        status: "unconfigured",
+        httpStatus: null,
+        sourceUpdatedAt: null,
+      },
     };
-  },
-);
+  const snapshot =
+    freshSnapshot(agencyId) ?? (await loadSnapshot(agencyId, openStore));
+  if (snapshot.validUntil > Date.now())
+    return { updates: snapshot.updates, realtime: snapshot.realtime };
+  return {
+    updates: new Map(),
+    realtime:
+      snapshot.realtime.status === "available"
+        ? { ...snapshot.realtime, status: "stale" }
+        : snapshot.realtime,
+  };
+}
 
 export async function getRealtimeTripUpdates(
   agencyId = "RG",

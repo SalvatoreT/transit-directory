@@ -11,13 +11,11 @@ import {
   columnList,
   mergeDeparturesRealtime,
   mergeTripStopsRealtime,
+  realtimeLookupKeys,
   type DeparturesFilter,
+  type RealtimeEntry,
 } from "./db-queries";
-import {
-  getRealtimeSnapshot,
-  getRealtimeTripUpdates,
-  type RealtimeFeedStatus,
-} from "./realtime-feed";
+import type { RealtimeFeedStatus } from "./realtime-feed";
 
 export type { DeparturesFilter } from "./db-queries";
 
@@ -314,6 +312,34 @@ export const getTrip = cache(
   },
 );
 
+// The regional feed is fetched and decoded once by a Durable Object near the
+// Bay Area. A failed call degrades to scheduled times like an upstream error.
+async function getRealtimeSlice(keys: string[]): Promise<{
+  updates: Map<string, RealtimeEntry>;
+  realtime: RealtimeFeedStatus;
+}> {
+  try {
+    const feeds = env.REALTIME_FEED;
+    const stub = feeds.get(feeds.idFromName("RG"), { locationHint: "wnam" });
+    const { entries, realtime } = await stub.lookup("RG", keys);
+    // The object sends int64 fields as numbers (see plainEntry).
+    const updates = new Map(
+      Object.entries(entries) as [string, RealtimeEntry][],
+    );
+    return { updates, realtime };
+  } catch (error) {
+    console.error("Realtime lookup failed", error);
+    return {
+      updates: new Map(),
+      realtime: {
+        status: "upstream_error",
+        sourceUpdatedAt: null,
+        httpStatus: null,
+      },
+    };
+  }
+}
+
 export async function getTripStops(
   tripPk: number,
   tripId: string,
@@ -328,12 +354,12 @@ export async function getTripStops(
       .all<
         Omit<TripStopData, "delay" | "departure_delay" | "realtime_status">
       >(),
-    getRealtimeTripUpdates("RG"),
+    getRealtimeSlice(realtimeLookupKeys([tripId], sourceName, todayNoon)),
   ]);
   return mergeTripStopsRealtime(
     result.results,
     tripId,
-    rt,
+    rt.updates,
     sourceName,
     todayNoon,
   );
@@ -355,13 +381,17 @@ export async function getDeparturesWithRealtime(
   }
 
   const { sql, params } = buildDeparturesQuery(filter);
-  const [result, { updates, realtime }] = await Promise.all([
-    getDb()
-      .prepare(sql)
-      .bind(...params)
-      .all<Omit<DeparturesData, "delay" | "realtime_status">>(),
-    getRealtimeSnapshot("RG"),
-  ]);
+  const result = await getDb()
+    .prepare(sql)
+    .bind(...params)
+    .all<Omit<DeparturesData, "delay" | "realtime_status">>();
+  const { updates, realtime } = await getRealtimeSlice(
+    realtimeLookupKeys(
+      result.results.map((row) => row.trip_id),
+      sourceName,
+      filter.todayNoon,
+    ),
+  );
   return {
     departures: mergeDeparturesRealtime(
       result.results,

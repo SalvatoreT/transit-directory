@@ -8,6 +8,7 @@ export {
   buildRealtimeMap,
   mergeDeparturesRealtime,
   mergeTripStopsRealtime,
+  realtimeLookupKeys,
   type RealtimeEntry,
 } from "./realtime-utils";
 

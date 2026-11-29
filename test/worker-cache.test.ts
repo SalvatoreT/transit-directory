@@ -21,7 +21,7 @@ describe("cacheRuleFor", () => {
     });
   });
 
-  it("limits live stop, route and trip pages to a minute", () => {
+  it("keeps live stop, route and trip pages briefly", () => {
     expect(cacheRuleFor("/a/BA/s/STOP1")).toEqual({
       ttlSeconds: PAGE_TTL_SECONDS,
     });
@@ -87,10 +87,10 @@ describe("shouldBypassCache", () => {
 });
 
 describe("withCacheHeaders", () => {
-  it("sets shared and browser cache lifetimes", () => {
-    const result = withCacheHeaders(new Response("ok"), 60);
+  it("sets shared and browser cache lifetimes with background refresh", () => {
+    const result = withCacheHeaders(new Response("ok"), PAGE_TTL_SECONDS);
     expect(result.headers.get("cache-control")).toBe(
-      `public, max-age=${BROWSER_TTL_SECONDS}, s-maxage=60`,
+      `public, max-age=${BROWSER_TTL_SECONDS}, s-maxage=30, stale-while-revalidate=30`,
     );
   });
 
@@ -100,9 +100,20 @@ describe("withCacheHeaders", () => {
     expect(vary).toContain("rsc");
     expect(vary).toContain("next-router-state-tree");
     expect(vary).toContain("next-router-prefetch");
-    expect(vary).toContain("accept");
     expect(vary).toContain("cookie");
     expect(vary).toContain("authorization");
+  });
+
+  it("does not split HTML entries by each client's Accept header", () => {
+    const framework = new Response("ok", {
+      headers: { Vary: "RSC, Accept, Accept-Encoding" },
+    });
+    const result = withCacheHeaders(framework, 60);
+    const vary = (result.headers.get("vary") || "").toLowerCase().split(", ");
+    expect(vary).not.toContain("accept");
+    expect(vary).toEqual(
+      expect.arrayContaining(["rsc", "accept-encoding", "cookie"]),
+    );
   });
 
   it.each([

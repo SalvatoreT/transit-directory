@@ -7,6 +7,9 @@ vi.mock("vinext/server/app-router-entry", () => ({
 vi.mock("../src/Import511Workflow", () => ({
   Import511Workflow: class {},
 }));
+vi.mock("../src/RealtimeFeedObject", () => ({
+  RealtimeFeedObject: class {},
+}));
 
 const sources = Array.from({ length: 101 }, (_, i) => ({
   feed_source_id: i + 1,

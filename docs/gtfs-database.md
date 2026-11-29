@@ -42,10 +42,10 @@ Key deltas, by migration:
   were dropped in 0012 as duplicates of UNIQUE constraints or dead weight
   (each redundant index taxes every import write).
 - **Realtime is no longer stored in D1** (0016 dropped `trip_updates`).
-  GTFS-RT TripUpdates (agency `RG`) are fetched on page load by
-  `getRealtimeTripUpdates` (`src/realtime-feed.ts`), which caches the raw
-  protobuf payload in the Cloudflare Cache API (`s-maxage=15`) so 511 is
-  polled at most once per ~15s, then merges trip-level delay/status into
+  GTFS-RT TripUpdates (agency `RG`) are fetched on demand by one
+  `RealtimeFeedObject` Durable Object (`src/RealtimeFeedObject.ts`), which
+  paces 511 requests to the hourly quota, keeps the raw payload in its storage,
+  and returns only the trips a page asks for. Pages then merge trip-level delay/status into
   query results in JS (`buildRealtimeMap`/`mergeDeparturesRealtime`/
   `mergeTripStopsRealtime` in `src/db-queries.ts`). Sections 4.x below are
   retained for historical context only.
@@ -639,9 +639,10 @@ Realtime tables are **logically separate** but tied to `feed_source` and static 
 > **Dropped in migration 0016.** Realtime delays are no longer persisted in
 > D1. The background polling workflow that maintained this table was removed;
 > GTFS-RT TripUpdates (agency `RG`) are now fetched on page load by
-> `getRealtimeSnapshot` (`src/realtime-feed.ts`). The Worker caches the raw
-> protobuf in the Cloudflare Cache API for an interval based on the upstream
-> quota and reuses decoded predictions in warm instances. The merge in `src/realtime-utils.ts` matches
+> `getRealtimeSnapshot` (`src/realtime-feed.ts`) inside the
+> `RealtimeFeedObject` Durable Object, which keeps the raw protobuf in its
+> storage for an interval based on the upstream quota and reuses the decoded
+> predictions while warm. The merge in `src/realtime-utils.ts` matches
 > the operator, trip, service date, and stop. The schema and update
 > algorithm below are retained for historical context only.
 
@@ -943,8 +944,8 @@ trip-level delay/status via the on-demand GTFS-RT fetch
 
 Realtime data is no longer stored in D1 (the `trip_updates` table was dropped
 in migration 0016), so there is nothing to retain or purge. Freshness is bounded
-instead by the Cloudflare Cache API TTL on the fetched GTFS-RT payload
-(`RT_CACHE_TTL_SECONDS`, ~15s, in `src/realtime-feed.ts`).
+instead by the quota-paced refresh interval of the fetched GTFS-RT payload
+(at least `RT_CACHE_TTL_SECONDS`, 15s, in `src/realtime-feed.ts`).
 
 ### 7.2 Deleting old feed versions (implemented)
 

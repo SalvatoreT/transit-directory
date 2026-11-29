@@ -13,15 +13,17 @@ A Next.js App Router app served by vinext on Cloudflare Workers:
   and cleans up expired versions.
 - **Realtime**: On a live page render, the Worker merges the regional 511
   TripUpdates feed with the schedule by operator, trip, service date, and stop.
-  Each Cloudflare data center reuses the raw feed and warm Workers reuse the
-  decoded predictions. Requests are paced against 511's hourly allowance,
+  A single `RealtimeFeedObject` Durable Object (binding `REALTIME_FEED`, placed
+  in western North America) fetches and decodes the feed for every data center
+  and returns only the trips a page displays. Requests are paced against 511's hourly allowance,
   with a 15-second minimum interval. At the default 60 requests per hour,
   the interval is 66 seconds. A 429 honors `Retry-After` or starts a five-minute
-  cooldown. Multiple data centers and the static imports share the same API key.
+  cooldown. The object and the static imports share the same API key.
   When predictions are unavailable or stale, riders see scheduled times.
 - **Edge cache**: The home page, agency directories, sitemap, and robots.txt
-  can stay at the edge for one hour. Route, stop, and trip pages can stay for
-  one minute. The selected stop's countdown runs in the browser. Refreshing
+  are fresh at the edge for one hour. Route, stop, and trip pages are fresh for
+  30 seconds. Either may be served stale for one more TTL while the Worker
+  refreshes it in the background, so live pages are at most a minute old. The selected stop's countdown runs in the browser. Refreshing
   the page retrieves the latest available board. TRMNL API responses are private
   and uncached.
 - **TRMNL plugin** endpoints live under `/api/trmnl/*` (see
