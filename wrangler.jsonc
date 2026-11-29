@@ -37,6 +37,22 @@
       "id": "53f92c92f7c74c43be5ad0c3bbb2b889"
     }
   ],
+  // One RealtimeFeedObject per GTFS-RT feed fetches and decodes it for every
+  // data center (see src/RealtimeFeedObject.ts).
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "REALTIME_FEED",
+        "class_name": "RealtimeFeedObject"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["RealtimeFeedObject"]
+    }
+  ],
   "workflows": [
     {
       "name": "import-511-workflow",

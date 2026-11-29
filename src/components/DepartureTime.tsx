@@ -48,7 +48,7 @@ export default function DepartureTime({
   }
 
   return (
-    <a href={href} className={styles.timeLink}>
+    <a href={href} rel="nofollow" className={styles.timeLink}>
       <span className={`${styles.timePill} ${statusClass}`}>{timeLabel}</span>
     </a>
   );

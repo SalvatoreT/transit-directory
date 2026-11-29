@@ -13,8 +13,6 @@ jobs:
     runs-on: ubuntu-latest
     name: Deploy
     permissions:
-      pull-requests: write
-      issues: write
       contents: read
       deployments: write
     steps:
@@ -28,15 +26,9 @@ jobs:
         run: yarn install --immutable
       - name: Build
         run: yarn build
-      - name: Create Preview on Cloudflare
-        if: github.ref != 'refs/heads/main'
-        id: wrangler-preview
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: versions upload --config dist/server/wrangler.json
-          # gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+      # Pull requests only build. Cloudflare does not create version preview
+      # URLs for Workers with Durable Objects, and only `wrangler deploy` can
+      # apply a Durable Object migration.
       - name: Deploy to Cloudflare
         if: github.ref == 'refs/heads/main'
         uses: cloudflare/wrangler-action@v4
@@ -45,17 +37,3 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy --config dist/server/wrangler.json
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
-      - name: Add PR comment with preview URL
-        if: github.event_name == 'pull_request'
-        uses: actions/github-script@v8
-        with:
-          script: |
-            const deploymentUrl = process.env.DEPLOYMENT_URL;
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              body: `🚀 Your preview environment is ready! Check it out here: ${deploymentUrl}\n\n📺 TRMNL plugin example layouts: ${deploymentUrl}/api/trmnl/example`
-            });
-        env:
-          DEPLOYMENT_URL: ${{ steps.wrangler-preview.outputs.deployment-url }}

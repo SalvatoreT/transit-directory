@@ -9,7 +9,10 @@
 //
 // Stop, route, and trip pages display live predictions. The directories,
 // sitemap and robots only depend on static schedules or application code.
-export const PAGE_TTL_SECONDS = 60;
+// Every cached response may also be served stale for one more TTL while the
+// Worker refreshes it in the background, so a live page is at most a minute
+// old and a busy page usually much less.
+export const PAGE_TTL_SECONDS = 30;
 export const STATIC_TTL_SECONDS = 3600;
 // Browsers revalidate quickly so a user refresh picks up new departures.
 export const BROWSER_TTL_SECONDS = 15;
@@ -56,11 +59,17 @@ export function shouldBypassCache(request: Request): boolean {
 
 // Merge additional field names into an existing Vary header without dropping
 // what the framework already set (e.g. Accept-Encoding) or duplicating names.
-function appendVary(headers: Headers, fields: string[]): void {
+// Fields in `without` are removed from the framework's list.
+function appendVary(
+  headers: Headers,
+  fields: string[],
+  without: string[] = [],
+): void {
+  const dropped = new Set(without.map((f) => f.toLowerCase()));
   const existing = (headers.get("Vary") || "")
     .split(",")
     .map((f) => f.trim())
-    .filter(Boolean);
+    .filter((f) => f && !dropped.has(f.toLowerCase()));
   const seen = new Set(existing.map((f) => f.toLowerCase()));
   if (seen.has("*")) return;
   for (const field of fields) {
@@ -72,9 +81,8 @@ function appendVary(headers: Headers, fields: string[]): void {
   headers.set("Vary", existing.join(", "));
 }
 
-// Mark a response cacheable in the shared edge cache for `ttlSeconds`. Varying
-// on the RSC negotiation headers keeps a cached HTML page from ever being
-// served in place of a flight payload for the same URL.
+// Mark a response cacheable in the shared edge cache for `ttlSeconds`, plus
+// the same again as stale-while-revalidate.
 export function withCacheHeaders(
   response: Response,
   ttlSeconds: number,
@@ -90,16 +98,18 @@ export function withCacheHeaders(
   const result = new Response(response.body, response);
   result.headers.set(
     "Cache-Control",
-    `public, max-age=${BROWSER_TTL_SECONDS}, s-maxage=${ttlSeconds}`,
+    `public, max-age=${BROWSER_TTL_SECONDS}, s-maxage=${ttlSeconds}, stale-while-revalidate=${ttlSeconds}`,
   );
-  // A hit is served before our request-side bypass can run. Match only the
-  // anonymous representation and account for vinext's Accept negotiation.
-  appendVary(result.headers, [
-    "Cookie",
-    "Authorization",
-    "Accept",
-    ...RSC_NEGOTIATION_HEADERS,
-  ]);
+  // A hit is served before our request-side bypass can run, so match only the
+  // anonymous representation. vinext's client requests flight payloads at
+  // `.rsc` URLs, which have their own cache keys, so the framework's Accept is
+  // dropped: the cache matches Vary values exactly and every crawler sends a
+  // different one.
+  appendVary(
+    result.headers,
+    ["Cookie", "Authorization", ...RSC_NEGOTIATION_HEADERS],
+    ["Accept"],
+  );
   return result;
 }
 

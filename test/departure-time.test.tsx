@@ -26,6 +26,7 @@ describe("rider-facing departure times", () => {
     );
     expect(html).toContain("12:03 AM (+1) (+5)");
     expect(html).toContain("/a/AC/t/1?stop=2");
+    expect(html).toContain('rel="nofollow"');
   });
 
   it.each(["2026-03-08", "2026-11-01"])(

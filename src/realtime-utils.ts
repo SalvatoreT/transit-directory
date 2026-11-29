@@ -75,6 +75,25 @@ interface Prediction {
   realtime_status: string | null;
 }
 
+// Imported operator feeds have local ids. A regional static feed already
+// has the same qualified ids as the shared regional realtime feed.
+function realtimeTripKey(sourceName: string, tripId: string): string {
+  return sourceName === "RG" ? tripId : `${sourceName}:${tripId}`;
+}
+
+// Every map key the merges below may read for these trips on this service day.
+export function realtimeLookupKeys(
+  tripIds: Iterable<string>,
+  sourceName: string,
+  todayNoon: number,
+): string[] {
+  const date = serviceDateKey(todayNoon);
+  return [...new Set(tripIds)].flatMap((tripId) => {
+    const key = realtimeTripKey(sourceName, tripId);
+    return [`${date}\0${key}`, key];
+  });
+}
+
 function findTrip(
   entries: Map<string, RealtimeEntry>,
   sourceName: string,
@@ -82,9 +101,7 @@ function findTrip(
   serviceDate: string,
   now: number,
 ) {
-  // Imported operator feeds have local ids. A regional static feed already
-  // has the same qualified ids as the shared regional realtime feed.
-  const key = sourceName === "RG" ? tripId : `${sourceName}:${tripId}`;
+  const key = realtimeTripKey(sourceName, tripId);
   const entry = entries.get(`${serviceDate}\0${key}`) ?? entries.get(key);
   return entry && entry.validUntil > now ? entry : undefined;
 }

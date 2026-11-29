@@ -87,3 +87,4 @@ export default {
 } satisfies ExportedHandler<Env>;
 
 export { Import511Workflow };
+export { RealtimeFeedObject } from "../src/RealtimeFeedObject";
