@@ -9,6 +9,10 @@ import {
 } from "../../../../../src/db";
 import DepartureTime from "../../../../../src/components/DepartureTime";
 import StopHero from "../../../../../src/components/StopHero";
+import {
+  markdownAlternates,
+  paths,
+} from "../../../../../src/lib/agent/markdown";
 import styles from "./page.module.css";
 
 export const dynamic = "force-dynamic";
@@ -29,6 +33,7 @@ export async function generateMetadata({
   return {
     title: `Trip ${tripName} - ${routeName} - ${agency.agency_name}`,
     description: `Trip details for ${tripName} on route ${routeName} by ${agency.agency_name}.`,
+    alternates: markdownAlternates(`${paths.trip(agency_id, trip_id)}.md`),
   };
 }
 

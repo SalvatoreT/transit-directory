@@ -1,5 +1,6 @@
 import handler from "vinext/server/app-router-entry";
 import { Import511Workflow } from "../src/Import511Workflow";
+import { handleAgentRequest } from "../src/lib/agent/handler";
 import {
   cacheRuleFor,
   shouldBypassCache,
@@ -49,7 +50,9 @@ async function triggerStaticFeedUpdates(env: Env, scheduledTime: number) {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const url = new URL(request.url);
-    const response = await appFetch(request, env, ctx);
+    const response =
+      (await handleAgentRequest(request)) ??
+      (await appFetch(request, env, ctx));
 
     // Workers Caching (wrangler.jsonc `cache.enabled`) serves cached responses
     // before this handler runs and, on a miss, stores whatever we return based

@@ -7,6 +7,7 @@ import {
   STOP_COLUMNS,
   TRIP_COLUMNS,
   buildDeparturesQuery,
+  buildStopSearchQuery,
   buildTripStopsQuery,
   columnList,
   mergeDeparturesRealtime,
@@ -14,10 +15,11 @@ import {
   realtimeLookupKeys,
   type DeparturesFilter,
   type RealtimeEntry,
+  type StopSearchOptions,
 } from "./db-queries";
 import type { RealtimeFeedStatus } from "./realtime-feed";
 
-export type { DeparturesFilter } from "./db-queries";
+export type { DeparturesFilter, StopSearchOptions } from "./db-queries";
 
 // Types
 export interface AgenciesData {
@@ -113,6 +115,17 @@ export interface TripStopData extends StopsData {
   realtime_status: string | null;
 }
 
+export interface StopSearchResult {
+  agency_id: string;
+  agency_name: string;
+  stop_id: string;
+  stop_code: string | null;
+  stop_name: string;
+  stop_lat: number;
+  stop_lon: number;
+  score: number;
+}
+
 export interface StopsFilter {
   feed_version_id: number;
   is_parent?: boolean;
@@ -201,6 +214,17 @@ export async function getStops(filter: StopsFilter): Promise<StopsData[]> {
     .prepare(query)
     .bind(...params)
     .all<StopsData>();
+  return result.results;
+}
+
+export async function searchStops(
+  options: StopSearchOptions,
+): Promise<StopSearchResult[]> {
+  const { sql, params } = buildStopSearchQuery(options);
+  const result = await getDb()
+    .prepare(sql)
+    .bind(...params)
+    .all<StopSearchResult>();
   return result.results;
 }
 

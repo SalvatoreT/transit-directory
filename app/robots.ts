@@ -18,9 +18,11 @@ export default function robots(): MetadataRoute.Robots {
     rules: [
       {
         userAgent: "*",
-        allow: "/",
         // Trip ids change with every schedule import and each trip links to
-        // a variant per stop, so these pages only waste crawl budget.
+        // a variant per stop, so these pages only waste crawl budget. Their
+        // Markdown twins stay reachable for agents answering a rider, and the
+        // longer Allow rule wins over the Disallow.
+        allow: ["/", "/a/*/t/*.md$"],
         disallow: ["/a/*/t/", "/api/"],
       },
       { userAgent: BLOCKED_CRAWLERS, disallow: "/" },

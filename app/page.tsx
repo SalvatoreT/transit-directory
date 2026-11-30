@@ -1,4 +1,5 @@
 import { getAgencies } from "../src/db";
+import { markdownAlternates, paths } from "../src/lib/agent/markdown";
 import styles from "./page.module.css";
 
 export const dynamic = "force-dynamic";
@@ -7,6 +8,7 @@ export async function generateMetadata() {
   return {
     title: "Transit Directory",
     description: "Browse transit agencies and view real-time information.",
+    alternates: markdownAlternates(paths.llms),
   };
 }
 

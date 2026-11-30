@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import WebMcpTools from "../src/components/WebMcpTools";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -22,8 +23,10 @@ export default function RootLayout({
           <span className="separator">|</span>{" "}
           <a href="https://bsky.app/profile/sal.dev">@sal.dev</a>{" "}
           <span className="separator">|</span>{" "}
-          <a href="https://github.com/SalvatoreT/transit-directory">Source</a>
+          <a href="https://github.com/SalvatoreT/transit-directory">Source</a>{" "}
+          <span className="separator">|</span> <a href="/llms.txt">llms.txt</a>
         </footer>
+        <WebMcpTools />
       </body>
     </html>
   );

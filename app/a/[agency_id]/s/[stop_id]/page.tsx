@@ -9,6 +9,10 @@ import {
   type DeparturesData,
 } from "../../../../../src/db";
 import DepartureTime from "../../../../../src/components/DepartureTime";
+import {
+  markdownAlternates,
+  paths,
+} from "../../../../../src/lib/agent/markdown";
 import styles from "./page.module.css";
 
 export const dynamic = "force-dynamic";
@@ -26,6 +30,7 @@ export async function generateMetadata({
   return {
     title: `${stop.stop_name} (${stop_id}) - ${agency.agency_name}`,
     description: `Upcoming departures for ${stop.stop_name} by ${agency.agency_name}.`,
+    alternates: markdownAlternates(`${paths.stop(agency_id, stop_id)}.md`),
   };
 }
 

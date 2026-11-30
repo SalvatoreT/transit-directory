@@ -28,6 +28,14 @@ A Next.js App Router app served by vinext on Cloudflare Workers:
   and uncached.
 - **TRMNL plugin** endpoints live under `/api/trmnl/*` (see
   `docs/trmnl-setup.md`).
+- **LLM and agent access** (`src/lib/agent/`): the Worker answers `/llms.txt`
+  and Markdown twins of every page (same path plus `.md`) before vinext runs,
+  plus a stop search at `/search.md?q=` or `?lat=&lon=`. The Markdown is
+  cached like its HTML page and sent with `X-Robots-Tag: noindex`. Each HTML
+  page links its twin with `<link rel="alternate" type="text/markdown">` and
+  registers the same lookups as read-only [WebMCP](https://github.com/webmachinelearning/webmcp)
+  tools (`src/components/WebMcpTools.tsx`) when the browser exposes
+  `document.modelContext`.
 
 # Setup
 
