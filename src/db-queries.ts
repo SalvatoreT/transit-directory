@@ -317,6 +317,7 @@ export function buildStopSearchQuery(options: StopSearchOptions): SqlQuery {
     SELECT
         a.agency_id,
         a.agency_name,
+        s.stop_pk,
         s.stop_id,
         s.stop_code,
         s.stop_name,
@@ -331,6 +332,38 @@ export function buildStopSearchQuery(options: StopSearchOptions): SqlQuery {
     LIMIT ?
   `;
   return { sql, params };
+}
+
+// Distinct route and headsign pairs served at each stop, counting a parent
+// station's platforms, so riders can tell apart same-named stops on opposite
+// sides of a street.
+export function buildStopServicesQuery(stopPks: number[]): SqlQuery {
+  const values = stopPks.map(() => "(?)").join(", ");
+  const sql = `
+    WITH targets(stop_pk) AS (VALUES ${values}),
+    served AS (
+      SELECT stop_pk AS result_pk, stop_pk FROM targets
+      UNION ALL
+      SELECT p.stop_pk, c.stop_pk
+      FROM targets tg
+      JOIN stops p ON p.stop_pk = tg.stop_pk
+      JOIN stops c
+        ON c.feed_version_id = p.feed_version_id AND c.parent_station = p.stop_pk
+    )
+    SELECT DISTINCT
+        served.result_pk AS stop_pk,
+        r.route_id,
+        r.route_short_name,
+        r.route_long_name,
+        r.route_sort_order,
+        t.trip_headsign
+    FROM served
+    JOIN stop_times st ON st.stop_pk = served.stop_pk
+    JOIN trips t ON t.trip_pk = st.trip_pk
+    JOIN routes r ON r.route_pk = t.route_pk
+    ORDER BY served.result_pk, r.route_sort_order, r.route_short_name, r.route_id, t.trip_headsign
+  `;
+  return { sql, params: stopPks };
 }
 
 export function distanceMeters(
