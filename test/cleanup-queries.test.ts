@@ -24,6 +24,8 @@ describe("buildVersionCleanupStatements", () => {
     expect(indexOf("stop_times")).toBeLessThan(indexOf("stops"));
     expect(indexOf("transfers")).toBeLessThan(indexOf("stops"));
     expect(indexOf("pathways")).toBeLessThan(indexOf("stops"));
+    expect(indexOf("stop_services")).toBeLessThan(indexOf("stops"));
+    expect(indexOf("stop_services")).toBeLessThan(indexOf("routes"));
     expect(indexOf("trips")).toBeLessThan(indexOf("routes"));
     expect(indexOf("routes")).toBeLessThan(indexOf("agency"));
     expect(indexOf("fare_attributes")).toBeLessThan(indexOf("agency"));

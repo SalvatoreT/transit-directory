@@ -60,6 +60,7 @@ export function buildVersionCleanupStatements(): CleanupStatement[] {
     },
 
     // Reference stops/routes/trips/agency.
+    deleteAll("stop_services"),
     deleteAll("transfers"),
     deleteAll("attributions"),
     deleteAll("pathways"),

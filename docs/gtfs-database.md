@@ -80,6 +80,13 @@ Key deltas, by migration:
   waiting on its service window is not re-imported daily; a hash match on a
   version with `imported_at` NULL means a crashed import and triggers a full
   re-import into that version id.
+- **`stop_services`** (0019): the distinct `(route_pk, trip_headsign)` pairs
+  served at each top-level stop (platforms roll up to their parent station),
+  so stop search can show where a stop's vehicles go without scanning its
+  `stop_times`. `Import511Workflow` fills it for a new version before stamping
+  `imported_at`, and for the live version after selection when it has no rows
+  yet, which backfills versions imported before the table existed. Retention
+  cleanup deletes it before `stops` and `routes`.
 
 ---
 

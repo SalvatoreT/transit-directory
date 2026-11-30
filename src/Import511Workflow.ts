@@ -17,6 +17,10 @@ import {
   buildCondemnedVersionsQuery,
   buildVersionCleanupStatements,
 } from "./cleanup-queries";
+import {
+  HAS_STOP_SERVICES_SQL,
+  INDEX_STOP_SERVICES_SQL,
+} from "./stop-services-queries";
 
 interface Env {
   gtfs_data: D1Database;
@@ -354,6 +358,11 @@ export class Import511Workflow extends WorkflowEntrypoint<Env, Params> {
         operatorId,
         importedMatch.feedSourceId,
       );
+      await this.indexLiveStopServices(
+        step,
+        operatorId,
+        importedMatch.feedSourceId,
+      );
       await this.runRetentionCleanup(
         step,
         operatorId,
@@ -494,6 +503,9 @@ export class Import511Workflow extends WorkflowEntrypoint<Env, Params> {
         if (insertedId === undefined && isNewVersion) {
           await this.env.gtfs_data.batch([
             // Delete static data
+            this.env.gtfs_data
+              .prepare("DELETE FROM stop_services WHERE feed_version_id = ?")
+              .bind(feedVersionId),
             this.env.gtfs_data
               .prepare(
                 "DELETE FROM stop_times WHERE trip_pk IN (SELECT trip_pk FROM trips WHERE feed_version_id = ?)",
@@ -1938,6 +1950,12 @@ export class Import511Workflow extends WorkflowEntrypoint<Env, Params> {
 
     if (isNewVersion) {
       await step.do(
+        `[Import511] Index stop services for ${operatorId}`,
+        async () => {
+          await this.indexStopServices(feedVersionId);
+        },
+      );
+      await step.do(
         `[Import511] Mark import complete for ${operatorId}`,
         async () => {
           // Every import step succeeded, so this version is now whole and
@@ -1955,6 +1973,8 @@ export class Import511Workflow extends WorkflowEntrypoint<Env, Params> {
 
     await this.activateBestVersion(step, operatorId, feedSourceId);
 
+    await this.indexLiveStopServices(step, operatorId, feedSourceId);
+
     await this.runRetentionCleanup(step, operatorId, feedSourceId);
 
     await step.do(`[Import511] Cleanup R2 for ${operatorId}`, async () => {
@@ -1971,6 +1991,41 @@ export class Import511Workflow extends WorkflowEntrypoint<Env, Params> {
   // Reads the agency timezone recorded by the most recent import of this
   // source. Service dates are stored as noon in that zone (see parseGtfsDate),
   // so selection has to ask "what day is it?" the same way.
+  // Fills stop_services for one version unless it already has rows, so
+  // replays and the daily re-check of an unchanged feed write nothing.
+  private async indexStopServices(feedVersionId: number) {
+    const indexed = await this.env.gtfs_data
+      .prepare(HAS_STOP_SERVICES_SQL)
+      .bind(feedVersionId)
+      .first();
+    if (indexed) return;
+    await this.env.gtfs_data
+      .prepare(INDEX_STOP_SERVICES_SQL)
+      .bind(feedVersionId)
+      .run();
+  }
+
+  // Versions imported before stop_services existed, or brought back as the
+  // live version, get indexed on the next run.
+  private async indexLiveStopServices(
+    step: WorkflowStep,
+    operatorId: string,
+    feedSourceId: number,
+  ) {
+    await step.do(
+      `[Import511] Index live stop services for ${operatorId}`,
+      async () => {
+        const live = await this.env.gtfs_data
+          .prepare(
+            "SELECT feed_version_id FROM feed_version WHERE feed_source_id = ? AND is_active = 1",
+          )
+          .bind(feedSourceId)
+          .first<{ feed_version_id: number }>();
+        if (live) await this.indexStopServices(live.feed_version_id);
+      },
+    );
+  }
+
   private async resolveSourceTimezone(feedSourceId: number): Promise<string> {
     const row = await this.env.gtfs_data
       .prepare(
