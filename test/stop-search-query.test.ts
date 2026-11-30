@@ -3,19 +3,21 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   buildStopSearchQuery,
-  buildStopServicesQuery,
   distanceMeters,
   stopSearchTokens,
   type StopSearchOptions,
 } from "../src/db-queries";
+import { INDEX_STOP_SERVICES_SQL } from "../src/stop-services-queries";
 
 const db = new DatabaseSync(":memory:");
-db.exec(
-  readFileSync(
-    new URL("../migrations/0001_initial_schema.sql", import.meta.url),
-    "utf8",
-  ),
-);
+for (const migration of ["0001_initial_schema.sql", "0019_stop_services.sql"]) {
+  db.exec(
+    readFileSync(
+      new URL(`../migrations/${migration}`, import.meta.url),
+      "utf8",
+    ),
+  );
+}
 db.exec(`
   INSERT INTO feed_source(feed_source_id, source_name) VALUES (1, 'BA'), (2, 'SF'), (3, 'XX');
   INSERT INTO feed_version(feed_version_id, feed_source_id, version_label, is_active)
@@ -110,8 +112,8 @@ describe("buildStopSearchQuery", () => {
   });
 });
 
-describe("buildStopServicesQuery", () => {
-  it("lists each stop's routes and headsigns, counting a station's platforms", () => {
+describe("stop services", () => {
+  it("indexes routes and headsigns per station and returns them with each match", () => {
     db.exec(`
       INSERT INTO routes(route_pk, feed_version_id, route_id, route_short_name, route_type, route_sort_order)
         VALUES (1, 2, 'YL', 'Yellow', 1, 2), (2, 2, 'RD', 'Red', 1, 1), (3, 3, 'N', 'N', 0, NULL);
@@ -121,15 +123,22 @@ describe("buildStopServicesQuery", () => {
       INSERT INTO stop_times(trip_pk, stop_pk, stop_sequence)
         VALUES (1, 3, 1), (2, 3, 1), (3, 3, 1), (1, 4, 2), (4, 5, 1);
     `);
-    const { sql, params } = buildStopServicesQuery([2, 5, 6]);
-    const rows = db
-      .prepare(sql)
-      .all(...(params as number[]))
-      .map((row) => [row.stop_pk, row.route_id, row.trip_headsign]);
-    expect(rows).toEqual([
-      [2, "RD", "Richmond"],
-      [2, "YL", "SFO"],
-      [5, "N", "Ocean Beach"],
+    for (const version of [2, 3]) {
+      db.prepare(INDEX_STOP_SERVICES_SQL).run(version);
+    }
+
+    const { sql, params } = buildStopSearchQuery({ query: "embarcadero" });
+    const rows = db.prepare(sql).all(...(params as (string | number)[]));
+    const served = rows.map((row) => [
+      row.stop_id,
+      (JSON.parse(String(row.services)) as Record<string, unknown>[])
+        .map((s) => `${s.route_id}>${s.trip_headsign}`)
+        .sort(),
+    ]);
+    expect(served).toEqual([
+      ["EMBR", ["RD>Richmond", "YL>SFO"]],
+      ["15731", ["N>Ocean Beach"]],
+      ["17111", []],
     ]);
   });
 });

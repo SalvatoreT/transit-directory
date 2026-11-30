@@ -260,12 +260,14 @@ export function buildStopSearchQuery(options: StopSearchOptions): SqlQuery {
   const { agencyId, near, limit = STOP_SEARCH_LIMIT } = options;
   const query = options.query?.trim() ?? "";
   const tokens = stopSearchTokens(query);
-  const params: unknown[] = [];
+  const agencyParams: unknown[] = [];
+  const selectParams: unknown[] = [];
+  const whereParams: unknown[] = [];
 
   let agencyFilter = "";
   if (agencyId) {
     agencyFilter = " AND a.agency_id = ? COLLATE NOCASE";
-    params.push(agencyId);
+    agencyParams.push(agencyId);
   }
 
   let score = "0";
@@ -279,33 +281,43 @@ export function buildStopSearchQuery(options: StopSearchOptions): SqlQuery {
       ...nameLike.map((like) => `2 * ${like}`),
       ...agencyLike,
     ].join(" + ");
-    params.push(query, query, query);
-    for (const token of tokens) params.push(likeContains(token));
-    for (const token of tokens) params.push(likeContains(token));
+    selectParams.push(query, query, query);
+    for (const token of tokens) selectParams.push(likeContains(token));
+    for (const token of tokens) selectParams.push(likeContains(token));
     conditions.push(
       `(${["s.stop_code = ?", "s.stop_id = ?", ...tokens.map(() => "s.stop_name LIKE ? ESCAPE '\\'")].join(" OR ")})`,
     );
-    params.push(query, query, ...tokens.map(likeContains));
+    whereParams.push(query, query, ...tokens.map(likeContains));
   }
 
-  let order = "score DESC, length(s.stop_name), s.stop_name";
+  let sortDistance = "NULL";
+  let order = "score DESC, length(stop_name), stop_name";
   if (near) {
     const latDelta = near.radiusMeters / METERS_PER_DEGREE_LAT;
     const lonScale = Math.cos((near.lat * Math.PI) / 180);
     const lonDelta = latDelta / Math.max(lonScale, 0.01);
     conditions.push("s.stop_lat BETWEEN ? AND ?", "s.stop_lon BETWEEN ? AND ?");
-    params.push(
+    whereParams.push(
       near.lat - latDelta,
       near.lat + latDelta,
       near.lon - lonDelta,
       near.lon + lonDelta,
     );
-    order =
+    sortDistance =
       "((s.stop_lat - ?) * (s.stop_lat - ?) + (s.stop_lon - ?) * (s.stop_lon - ?) * ? * ?)";
-    params.push(near.lat, near.lat, near.lon, near.lon, lonScale, lonScale);
+    selectParams.push(
+      near.lat,
+      near.lat,
+      near.lon,
+      near.lon,
+      lonScale,
+      lonScale,
+    );
+    order = "sort_distance";
   }
-  params.push(limit);
 
+  // What each matched stop serves comes from stop_services (migration 0019)
+  // in the same statement, looked up only for the rows that survive LIMIT.
   const sql = `
     WITH active AS (
       SELECT a.feed_version_id, MIN(a.agency_pk) AS agency_pk
@@ -313,57 +325,47 @@ export function buildStopSearchQuery(options: StopSearchOptions): SqlQuery {
       JOIN feed_version fv ON fv.feed_version_id = a.feed_version_id
       WHERE fv.is_active = 1 AND a.agency_id IS NOT NULL${agencyFilter}
       GROUP BY a.feed_version_id
+    ),
+    matches AS (
+      SELECT
+          a.agency_id,
+          a.agency_name,
+          s.stop_pk,
+          s.stop_id,
+          s.stop_code,
+          s.stop_name,
+          s.stop_lat,
+          s.stop_lon,
+          ${score} AS score,
+          ${sortDistance} AS sort_distance
+      FROM active
+      JOIN agency a ON a.agency_pk = active.agency_pk
+      JOIN stops s ON s.feed_version_id = active.feed_version_id
+      WHERE ${conditions.join(" AND ")}
+      ORDER BY ${order}
+      LIMIT ?
     )
     SELECT
-        a.agency_id,
-        a.agency_name,
-        s.stop_pk,
-        s.stop_id,
-        s.stop_code,
-        s.stop_name,
-        s.stop_lat,
-        s.stop_lon,
-        ${score} AS score
-    FROM active
-    JOIN agency a ON a.agency_pk = active.agency_pk
-    JOIN stops s ON s.feed_version_id = active.feed_version_id
-    WHERE ${conditions.join(" AND ")}
+        m.*,
+        (
+          SELECT json_group_array(json_object(
+              'route_id', r.route_id,
+              'route_short_name', r.route_short_name,
+              'route_long_name', r.route_long_name,
+              'route_sort_order', r.route_sort_order,
+              'trip_headsign', ss.trip_headsign
+          ))
+          FROM stop_services ss
+          JOIN routes r ON r.route_pk = ss.route_pk
+          WHERE ss.stop_pk = m.stop_pk
+        ) AS services
+    FROM matches m
     ORDER BY ${order}
-    LIMIT ?
   `;
-  return { sql, params };
-}
-
-// Distinct route and headsign pairs served at each stop, counting a parent
-// station's platforms, so riders can tell apart same-named stops on opposite
-// sides of a street.
-export function buildStopServicesQuery(stopPks: number[]): SqlQuery {
-  const values = stopPks.map(() => "(?)").join(", ");
-  const sql = `
-    WITH targets(stop_pk) AS (VALUES ${values}),
-    served AS (
-      SELECT stop_pk AS result_pk, stop_pk FROM targets
-      UNION ALL
-      SELECT p.stop_pk, c.stop_pk
-      FROM targets tg
-      JOIN stops p ON p.stop_pk = tg.stop_pk
-      JOIN stops c
-        ON c.feed_version_id = p.feed_version_id AND c.parent_station = p.stop_pk
-    )
-    SELECT DISTINCT
-        served.result_pk AS stop_pk,
-        r.route_id,
-        r.route_short_name,
-        r.route_long_name,
-        r.route_sort_order,
-        t.trip_headsign
-    FROM served
-    JOIN stop_times st ON st.stop_pk = served.stop_pk
-    JOIN trips t ON t.trip_pk = st.trip_pk
-    JOIN routes r ON r.route_pk = t.route_pk
-    ORDER BY served.result_pk, r.route_sort_order, r.route_short_name, r.route_id, t.trip_headsign
-  `;
-  return { sql, params: stopPks };
+  return {
+    sql,
+    params: [...agencyParams, ...selectParams, ...whereParams, limit],
+  };
 }
 
 export function distanceMeters(
