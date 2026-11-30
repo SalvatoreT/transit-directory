@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   buildStopSearchQuery,
+  buildStopServicesQuery,
   distanceMeters,
   stopSearchTokens,
   type StopSearchOptions,
@@ -106,6 +107,30 @@ describe("buildStopSearchQuery", () => {
     ]);
     expect(search({ near, query: "market" })).toEqual(["SF/13311"]);
     expect(search({ near, limit: 2 })).toHaveLength(2);
+  });
+});
+
+describe("buildStopServicesQuery", () => {
+  it("lists each stop's routes and headsigns, counting a station's platforms", () => {
+    db.exec(`
+      INSERT INTO routes(route_pk, feed_version_id, route_id, route_short_name, route_type, route_sort_order)
+        VALUES (1, 2, 'YL', 'Yellow', 1, 2), (2, 2, 'RD', 'Red', 1, 1), (3, 3, 'N', 'N', 0, NULL);
+      INSERT INTO trips(trip_pk, feed_version_id, trip_id, route_pk, service_id, trip_headsign)
+        VALUES (1, 2, 'y1', 1, 'wk', 'SFO'), (2, 2, 'y2', 1, 'wk', 'SFO'),
+               (3, 2, 'r1', 2, 'wk', 'Richmond'), (4, 3, 'n1', 3, 'wk', 'Ocean Beach');
+      INSERT INTO stop_times(trip_pk, stop_pk, stop_sequence)
+        VALUES (1, 3, 1), (2, 3, 1), (3, 3, 1), (1, 4, 2), (4, 5, 1);
+    `);
+    const { sql, params } = buildStopServicesQuery([2, 5, 6]);
+    const rows = db
+      .prepare(sql)
+      .all(...(params as number[]))
+      .map((row) => [row.stop_pk, row.route_id, row.trip_headsign]);
+    expect(rows).toEqual([
+      [2, "RD", "Richmond"],
+      [2, "YL", "SFO"],
+      [5, "N", "Ocean Beach"],
+    ]);
   });
 });
 

@@ -87,7 +87,7 @@ export const TRANSIT_TOOLS: ToolSpec[] = [
     name: "search_stops",
     title: "Search stops",
     description:
-      "Finds stops and stations by name, cross streets or stop code, optionally within one agency, or the stops nearest a latitude and longitude. Returns the agency_id and stop_id that get_stop_departures needs. Pass query, or latitude and longitude, or both.",
+      "Finds stops and stations by name, cross streets or stop code, optionally within one agency, or the stops nearest a latitude and longitude. Returns the agency_id and stop_id that get_stop_departures needs, plus the routes and destinations each stop serves, which tells apart same-named stops on opposite sides of a street. Pass query, or latitude and longitude, or both.",
     inputSchema: {
       type: "object",
       properties: {

@@ -8,12 +8,14 @@ import {
   getRouteStops,
   getRoutes,
   getStop,
+  getStopServices,
   getStops,
   getTrip,
   getTripStops,
   searchStops,
   type DeparturesData,
   type RoutesData,
+  type StopServiceData,
 } from "../../db";
 import { distanceMeters } from "../../db-queries";
 import { getServiceDay, type ServiceDay } from "../../service-day";
@@ -47,6 +49,8 @@ const ROUTE_WINDOW_SECONDS = 4 * 60 * 60;
 const ROUTE_TIMES_PER_STOP = 3;
 const AGENCY_STOP_LIST_MAX = 150;
 const SEARCH_RESULTS = 20;
+const SERVES_MAX_ROUTES = 6;
+const SERVES_MAX_HEADSIGNS = 3;
 
 function page(sections: (string | null | undefined)[], status = 200) {
   return { status, body: sections.filter(Boolean).join("\n\n") + "\n" };
@@ -138,7 +142,7 @@ export async function llmsTxt(origin: string): Promise<AgentPage> {
     [
       'Every HTML page has a Markdown version at the same URL plus `.md`. To answer "when is the next bus or train":',
       "",
-      `1. Find the stop: \`${urls.searchTemplate}?q={stop name, cross streets, or stop code}\`. Add \`&agency={agency_id}\` to search one agency, or pass \`lat\` and \`lon\` (with or without \`q\`) for the stops nearest a point.`,
+      `1. Find the stop: \`${urls.searchTemplate}?q={stop name, cross streets, or stop code}\`. Add \`&agency={agency_id}\` to search one agency, or pass \`lat\` and \`lon\` (with or without \`q\`) for the stops nearest a point. Each result lists the routes and destinations it serves, so pick the stop whose destinations match the direction of travel.`,
       `2. Get departures: \`${origin}/a/{agency_id}/s/{stop_id}.md\`. Add \`?route={route name or id}\` to keep one route and \`?minutes={1-${MAX_STOP_WINDOW_MINUTES}}\` to change the ${DEFAULT_STOP_WINDOW_MINUTES}-minute window.`,
       `3. To see when a vehicle reaches later stops, follow a departure's trip link: \`${origin}/a/{agency_id}/t/{trip_id}.md\`.`,
       "",
@@ -291,7 +295,15 @@ export async function stopPage(
     (a, b) => predictedSeconds(a) - predictedSeconds(b),
   );
   const shown = ordered.slice(0, MAX_STOP_ROWS);
-  const showStop = targets.length > 1;
+  // Platforms often repeat the station's name; only label rows when the
+  // labels tell the stops apart.
+  const stopLabels = new Map(
+    targets.map((s) => [
+      s.stop_pk,
+      s.platform_code ? `Platform ${s.platform_code}` : s.stop_name,
+    ]),
+  );
+  const showStop = new Set(stopLabels.values()).size > 1;
 
   const rows = shown.map((dep) => {
     const departureStop = stopsByPk.get(dep.stop_pk);
@@ -303,7 +315,7 @@ export async function stopPage(
       link(routeName(dep), `${urls.route(agency_id, dep.route_id)}.md`),
       dep.trip_headsign,
       realtimeLabel(dep.realtime_status, dep.delay),
-      ...(showStop ? [departureStop?.stop_name ?? dep.stop_id] : []),
+      ...(showStop ? [stopLabels.get(dep.stop_pk) ?? dep.stop_id] : []),
       link("trip", `${urls.trip(agency_id, dep.trip_id)}.md`),
     ];
   });
@@ -549,6 +561,29 @@ function formatDistance(meters: number): string {
     : `${(meters / 1000).toFixed(1)} km`;
 }
 
+// "N to Ocean Beach; 30 to Chestnut St or Fishermans Wharf"
+function servesSummary(services: StopServiceData[]): string {
+  const byRoute = Map.groupBy(services, (row) => row.route_id);
+  const routes = [...byRoute.values()].map((rows) => {
+    const headsigns = [
+      ...new Set(rows.map((row) => row.trip_headsign).filter(Boolean)),
+    ];
+    const shown = headsigns.slice(0, SERVES_MAX_HEADSIGNS).join(" or ");
+    const more =
+      headsigns.length > SERVES_MAX_HEADSIGNS
+        ? ` (+${headsigns.length - SERVES_MAX_HEADSIGNS} more)`
+        : "";
+    return shown
+      ? `${routeName(rows[0])} to ${shown}${more}`
+      : routeName(rows[0]);
+  });
+  const extra = routes.length - SERVES_MAX_ROUTES;
+  return (
+    routes.slice(0, SERVES_MAX_ROUTES).join("; ") +
+    (extra > 0 ? `; +${extra} more routes` : "")
+  );
+}
+
 export async function searchPage(
   origin: string,
   params: URLSearchParams,
@@ -613,6 +648,10 @@ export async function searchPage(
           .filter((row) => row.distance <= radiusMeters)
       : rows.map((row) => ({ ...row, distance: null }))
   ).slice(0, SEARCH_RESULTS);
+  const servicesByStop = Map.groupBy(
+    await getStopServices(results.map((row) => row.stop_pk)),
+    (row) => row.stop_pk,
+  );
 
   const described = [
     query ? `"${query}"` : null,
@@ -641,13 +680,14 @@ export async function searchPage(
 
   return page([
     "# Stop search",
-    `${results.length} ${results.length === 1 ? "stop" : "stops"} matched ${described}${near ? ", nearest first" : ", best match first"}. Open a stop's departures link for its upcoming times.`,
+    `${results.length} ${results.length === 1 ? "stop" : "stops"} matched ${described}${near ? ", nearest first" : ", best match first"}. "Serves" lists each stop's routes and destinations, which tells apart same-named stops on opposite sides of a street. Open a stop's departures link for its upcoming times.`,
     table(
       [
         "Stop",
         "Agency",
         "Stop ID",
         "Stop code",
+        "Serves",
         ...(near ? ["Distance"] : []),
         "Departures",
       ],
@@ -656,6 +696,8 @@ export async function searchPage(
         `${row.agency_name} (${row.agency_id})`,
         row.stop_id,
         row.stop_code,
+        servesSummary(servicesByStop.get(row.stop_pk) ?? []) ||
+          "no scheduled trips",
         ...(near ? [formatDistance(row.distance!)] : []),
         link("departures", `${urls.stop(row.agency_id, row.stop_id)}.md`),
       ]),

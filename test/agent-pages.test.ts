@@ -7,6 +7,7 @@ import {
   getRouteByPk,
   getRoutes,
   getStop,
+  getStopServices,
   getStops,
   getTrip,
   getTripStops,
@@ -14,6 +15,7 @@ import {
   type DeparturesData,
   type RoutesData,
   type StopSearchResult,
+  type StopServiceData,
   type StopsData,
   type TripStopData,
 } from "../src/db";
@@ -28,6 +30,7 @@ vi.mock("../src/db", () => ({
   getRouteStops: vi.fn(),
   getRoutes: vi.fn(),
   getStop: vi.fn(),
+  getStopServices: vi.fn(),
   getStops: vi.fn(),
   getTrip: vi.fn(),
   getTripStops: vi.fn(),
@@ -73,6 +76,22 @@ function departure(
   } as DeparturesData;
 }
 
+function service(
+  stop_pk: number,
+  route_id: string,
+  route_short_name: string,
+  trip_headsign: string,
+): StopServiceData {
+  return {
+    stop_pk,
+    route_id,
+    route_short_name,
+    route_long_name: null,
+    route_sort_order: null,
+    trip_headsign,
+  };
+}
+
 const yellow = {
   route_pk: 7,
   route_id: "YELLOW-S",
@@ -102,6 +121,7 @@ beforeEach(() => {
     stop(11, "EMBR_1", "Embarcadero Platform 1"),
     stop(12, "EMBR_2", "Embarcadero Platform 2"),
   ]);
+  vi.mocked(getStopServices).mockResolvedValue([]);
   vi.mocked(getRoute).mockResolvedValue(null);
   vi.mocked(getRoutes).mockResolvedValue([yellow]);
   vi.mocked(getDeparturesWithRealtime).mockResolvedValue({
@@ -196,6 +216,26 @@ describe("stop departures", () => {
     );
   });
 
+  it("labels platforms by code and drops the column when labels repeat", async () => {
+    vi.mocked(getStops).mockResolvedValue([
+      stop(11, "EMBR_1", "Embarcadero"),
+      stop(12, "EMBR_2", "Embarcadero"),
+    ]);
+    const repeated = await get("/a/BA/s/EMBR.md");
+    expect(repeated.body).toContain(
+      "| Departs | In | Route | To | Status | Trip |",
+    );
+
+    vi.mocked(getStops).mockResolvedValue([
+      { ...stop(11, "EMBR_1", "Embarcadero"), platform_code: "1" },
+      { ...stop(12, "EMBR_2", "Embarcadero"), platform_code: "2" },
+    ]);
+    const coded = await get("/a/BA/s/EMBR.md");
+    expect(coded.body).toContain(
+      "| Live, 2 min late | Platform 1 | [trip](https://transit.example/a/BA/t/T1.md) |",
+    );
+  });
+
   it("filters to a route by name and widens the window on request", async () => {
     const { status, body } = await get(
       "/a/BA/s/EMBR.md?route=yellow-s&minutes=999",
@@ -268,6 +308,7 @@ describe("stop search", () => {
   const embarcadero = {
     agency_id: "BA",
     agency_name: "Bay Area Rapid Transit",
+    stop_pk: 10,
     stop_id: "EMBR",
     stop_code: null,
     stop_name: "Embarcadero",
@@ -286,8 +327,13 @@ describe("stop search", () => {
     expect(searchStops).not.toHaveBeenCalled();
   });
 
-  it("links each match to its departures", async () => {
+  it("links each match to its departures and lists what it serves", async () => {
     vi.mocked(searchStops).mockResolvedValue([embarcadero]);
+    vi.mocked(getStopServices).mockResolvedValue([
+      service(10, "YELLOW-S", "Yellow-S", "Antioch"),
+      service(10, "YELLOW-S", "Yellow-S", "SFO / Millbrae"),
+      service(10, "RED-N", "Red-N", "Richmond"),
+    ]);
     const { body } = await get("/search.md?q=Embarcadero&agency_id=BA");
     expect(searchStops).toHaveBeenCalledWith({
       query: "Embarcadero",
@@ -299,7 +345,7 @@ describe("stop search", () => {
       '1 stop matched "Embarcadero" in agency `BA`, best match first.',
     );
     expect(body).toContain(
-      "| Embarcadero | Bay Area Rapid Transit (BA) | EMBR |  | [departures](https://transit.example/a/BA/s/EMBR.md) |",
+      "| Embarcadero | Bay Area Rapid Transit (BA) | EMBR |  | Yellow-S to Antioch or SFO / Millbrae; Red-N to Richmond | [departures](https://transit.example/a/BA/s/EMBR.md) |",
     );
   });
 
@@ -308,6 +354,7 @@ describe("stop search", () => {
       embarcadero,
       {
         ...embarcadero,
+        stop_pk: 16,
         stop_id: "16TH",
         stop_lat: 37.765,
         stop_lon: -122.4196,
@@ -322,9 +369,38 @@ describe("stop search", () => {
       }),
     );
     expect(body).toContain(
-      "| Embarcadero | Bay Area Rapid Transit (BA) | EMBR |  | 90 m |",
+      "| Embarcadero | Bay Area Rapid Transit (BA) | EMBR |  | no scheduled trips | 90 m |",
     );
     expect(body).not.toContain("16TH");
+    expect(getStopServices).toHaveBeenCalledWith([10]);
+  });
+
+  it("tells apart same-named stops by direction and caps long lists", async () => {
+    const muni = {
+      ...embarcadero,
+      agency_id: "SF",
+      agency_name: "Muni",
+      stop_name: "The Embarcadero & Bay St",
+    };
+    vi.mocked(searchStops).mockResolvedValue([
+      { ...muni, stop_pk: 1, stop_id: "14501" },
+      { ...muni, stop_pk: 2, stop_id: "14502" },
+      { ...muni, stop_pk: 3, stop_id: "99999" },
+    ]);
+    vi.mocked(getStopServices).mockResolvedValue([
+      service(1, "F", "F", "Castro"),
+      service(2, "F", "F", "Fishermans Wharf"),
+      ...["A", "B", "C", "D", "E", "G", "H"].map((route) =>
+        service(3, route, route, "Downtown"),
+      ),
+      ...["W", "X", "Y", "Z"].map((sign) => service(3, "E", "E", sign)),
+    ]);
+    const { body } = await get("/search.md?q=embarcadero+bay");
+    expect(body).toContain("| 14501 |  | F to Castro |");
+    expect(body).toContain("| 14502 |  | F to Fishermans Wharf |");
+    expect(body).toContain(
+      "| A to Downtown; B to Downtown; C to Downtown; D to Downtown; E to Downtown or W or X (+2 more); G to Downtown; +1 more routes |",
+    );
   });
 
   it("offers tips when nothing matches", async () => {
