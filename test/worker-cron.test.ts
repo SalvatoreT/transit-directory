@@ -10,6 +10,9 @@ vi.mock("../src/Import511Workflow", () => ({
 vi.mock("../src/RealtimeFeedObject", () => ({
   RealtimeFeedObject: class {},
 }));
+vi.mock("../src/lib/agent/handler", () => ({
+  handleAgentRequest: vi.fn(),
+}));
 
 const sources = Array.from({ length: 101 }, (_, i) => ({
   feed_source_id: i + 1,

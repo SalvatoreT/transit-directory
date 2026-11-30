@@ -7,7 +7,7 @@ describe("robots", () => {
 
   it("keeps stop and route pages crawlable but not trips or the API", () => {
     const everyone = groups.find((g) => g.userAgent === "*");
-    expect(everyone?.allow).toBe("/");
+    expect(everyone?.allow).toEqual(["/", "/a/*/t/*.md$"]);
     expect(everyone?.disallow).toEqual(["/a/*/t/", "/api/"]);
   });
 

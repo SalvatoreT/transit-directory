@@ -7,8 +7,9 @@
 // Cache API by hand we express intent through headers here.
 // See https://developers.cloudflare.com/workers/cache/.
 //
-// Stop, route, and trip pages display live predictions. The directories,
-// sitemap and robots only depend on static schedules or application code.
+// Stop, route, and trip pages (and their .md twins) display live predictions.
+// The directories, stop search, sitemap, robots and llms.txt only depend on
+// static schedules or application code.
 // Every cached response may also be served stale for one more TTL while the
 // Worker refreshes it in the background, so a live page is at most a minute
 // old and a busy page usually much less.
@@ -28,6 +29,8 @@ export function cacheRuleFor(pathname: string): CacheRule | null {
     pathname === "/" ||
     pathname === "/sitemap.xml" ||
     pathname === "/robots.txt" ||
+    pathname === "/llms.txt" ||
+    pathname === "/search.md" ||
     /^\/a\/[^/]+\/?$/.test(pathname)
   ) {
     return { ttlSeconds: STATIC_TTL_SECONDS };

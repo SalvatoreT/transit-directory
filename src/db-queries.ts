@@ -225,6 +225,129 @@ export function buildTripStopsQuery(tripPk: number): SqlQuery {
   };
 }
 
+export const STOP_SEARCH_LIMIT = 20;
+const MAX_SEARCH_TOKENS = 6;
+const METERS_PER_DEGREE_LAT = 111_320;
+// Words riders add that stop names rarely contain.
+const SEARCH_STOPWORDS = new Set(["and", "at", "of", "the", "station", "stop"]);
+
+// Lowercased, de-duplicated words that must appear in a stop name. Single
+// letters are dropped unless they are digits ("3rd" stays, "s" goes).
+export function stopSearchTokens(query: string): string[] {
+  const words = query
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => (w.length > 1 || /\d/.test(w)) && !SEARCH_STOPWORDS.has(w));
+  return [...new Set(words)].slice(0, MAX_SEARCH_TOKENS);
+}
+
+function likeContains(token: string): string {
+  return `%${token.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
+export interface StopSearchOptions {
+  query?: string;
+  agencyId?: string;
+  near?: { lat: number; lon: number; radiusMeters: number };
+  limit?: number;
+}
+
+// Searches parent stations and standalone stops in active feeds, by name
+// words (any may match; more matches rank higher), exact stop code or id,
+// and/or a bounding box around a point (nearest first). Each feed's stops
+// are attributed to one agency so multi-agency feeds do not repeat rows.
+export function buildStopSearchQuery(options: StopSearchOptions): SqlQuery {
+  const { agencyId, near, limit = STOP_SEARCH_LIMIT } = options;
+  const query = options.query?.trim() ?? "";
+  const tokens = stopSearchTokens(query);
+  const params: unknown[] = [];
+
+  let agencyFilter = "";
+  if (agencyId) {
+    agencyFilter = " AND a.agency_id = ? COLLATE NOCASE";
+    params.push(agencyId);
+  }
+
+  let score = "0";
+  const conditions = ["s.parent_station IS NULL"];
+  if (query) {
+    const nameLike = tokens.map(() => "(s.stop_name LIKE ? ESCAPE '\\')");
+    const agencyLike = tokens.map(() => "(a.agency_name LIKE ? ESCAPE '\\')");
+    score = [
+      "(CASE WHEN lower(s.stop_name) = lower(?) THEN 100 ELSE 0 END)",
+      "(CASE WHEN s.stop_code = ? OR s.stop_id = ? THEN 50 ELSE 0 END)",
+      ...nameLike.map((like) => `2 * ${like}`),
+      ...agencyLike,
+    ].join(" + ");
+    params.push(query, query, query);
+    for (const token of tokens) params.push(likeContains(token));
+    for (const token of tokens) params.push(likeContains(token));
+    conditions.push(
+      `(${["s.stop_code = ?", "s.stop_id = ?", ...tokens.map(() => "s.stop_name LIKE ? ESCAPE '\\'")].join(" OR ")})`,
+    );
+    params.push(query, query, ...tokens.map(likeContains));
+  }
+
+  let order = "score DESC, length(s.stop_name), s.stop_name";
+  if (near) {
+    const latDelta = near.radiusMeters / METERS_PER_DEGREE_LAT;
+    const lonScale = Math.cos((near.lat * Math.PI) / 180);
+    const lonDelta = latDelta / Math.max(lonScale, 0.01);
+    conditions.push("s.stop_lat BETWEEN ? AND ?", "s.stop_lon BETWEEN ? AND ?");
+    params.push(
+      near.lat - latDelta,
+      near.lat + latDelta,
+      near.lon - lonDelta,
+      near.lon + lonDelta,
+    );
+    order =
+      "((s.stop_lat - ?) * (s.stop_lat - ?) + (s.stop_lon - ?) * (s.stop_lon - ?) * ? * ?)";
+    params.push(near.lat, near.lat, near.lon, near.lon, lonScale, lonScale);
+  }
+  params.push(limit);
+
+  const sql = `
+    WITH active AS (
+      SELECT a.feed_version_id, MIN(a.agency_pk) AS agency_pk
+      FROM agency a
+      JOIN feed_version fv ON fv.feed_version_id = a.feed_version_id
+      WHERE fv.is_active = 1 AND a.agency_id IS NOT NULL${agencyFilter}
+      GROUP BY a.feed_version_id
+    )
+    SELECT
+        a.agency_id,
+        a.agency_name,
+        s.stop_id,
+        s.stop_code,
+        s.stop_name,
+        s.stop_lat,
+        s.stop_lon,
+        ${score} AS score
+    FROM active
+    JOIN agency a ON a.agency_pk = active.agency_pk
+    JOIN stops s ON s.feed_version_id = active.feed_version_id
+    WHERE ${conditions.join(" AND ")}
+    ORDER BY ${order}
+    LIMIT ?
+  `;
+  return { sql, params };
+}
+
+export function distanceMeters(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number,
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6_371_000 * Math.asin(Math.sqrt(h));
+}
+
 // SQLite's single built-in MAX selects the bare trip_pk from a row with that
 // maximum. Tied longest patterns can each represent the direction, as in the
 // previous window ranking. Look up the headsign on the selected trip itself.

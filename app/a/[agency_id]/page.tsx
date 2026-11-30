@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { getAgency, getRoutes, getStops } from "../../../src/db";
 import type { RoutesData, StopsData } from "../../../src/db";
+import { markdownAlternates, paths } from "../../../src/lib/agent/markdown";
 import styles from "./page.module.css";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +17,7 @@ export async function generateMetadata({
   return {
     title: `${agency.agency_name} (${agency_id}) - Transit Directory`,
     description: `View active routes and stops for ${agency.agency_name}.`,
+    alternates: markdownAlternates(`${paths.agency(agency_id)}.md`),
   };
 }
 

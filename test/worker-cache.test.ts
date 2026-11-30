@@ -21,6 +21,15 @@ describe("cacheRuleFor", () => {
     });
   });
 
+  it("caches agent Markdown like the matching HTML pages", () => {
+    for (const path of ["/llms.txt", "/search.md", "/a/BA.md"]) {
+      expect(cacheRuleFor(path)).toEqual({ ttlSeconds: STATIC_TTL_SECONDS });
+    }
+    for (const path of ["/a/BA/s/EMBR.md", "/a/BA/r/RED.md", "/a/BA/t/T1.md"]) {
+      expect(cacheRuleFor(path)).toEqual({ ttlSeconds: PAGE_TTL_SECONDS });
+    }
+  });
+
   it("keeps live stop, route and trip pages briefly", () => {
     expect(cacheRuleFor("/a/BA/s/STOP1")).toEqual({
       ttlSeconds: PAGE_TTL_SECONDS,
