@@ -389,7 +389,8 @@ describe("stop search", () => {
     ]);
     vi.mocked(getStopServices).mockResolvedValue([
       service(1, "F", "F", "Castro"),
-      service(2, "F", "F", "Fishermans Wharf"),
+      service(2, "F", "F", "Fisherman`s Wharf"),
+      service(2, "FBUS", "FBUS", "Fisherman`s Wharf"),
       ...["A", "B", "C", "D", "E", "G", "H"].map((route) =>
         service(3, route, route, "Downtown"),
       ),
@@ -397,7 +398,11 @@ describe("stop search", () => {
     ]);
     const { body } = await get("/search.md?q=embarcadero+bay");
     expect(body).toContain("| 14501 |  | F to Castro |");
-    expect(body).toContain("| 14502 |  | F to Fishermans Wharf |");
+    // Muni writes apostrophes as backticks; unescaped pairs would render as
+    // a code span.
+    expect(body).toContain(
+      "| 14502 |  | F to Fisherman\\`s Wharf; FBUS to Fisherman\\`s Wharf |",
+    );
     expect(body).toContain(
       "| A to Downtown; B to Downtown; C to Downtown; D to Downtown; E to Downtown or W or X (+2 more); G to Downtown; +1 more routes |",
     );
