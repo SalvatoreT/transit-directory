@@ -7,7 +7,6 @@ import {
   getRouteByPk,
   getRoutes,
   getStop,
-  getStopServices,
   getStops,
   getTrip,
   getTripStops,
@@ -15,7 +14,7 @@ import {
   type DeparturesData,
   type RoutesData,
   type StopSearchResult,
-  type StopServiceData,
+  type StopService,
   type StopsData,
   type TripStopData,
 } from "../src/db";
@@ -30,7 +29,6 @@ vi.mock("../src/db", () => ({
   getRouteStops: vi.fn(),
   getRoutes: vi.fn(),
   getStop: vi.fn(),
-  getStopServices: vi.fn(),
   getStops: vi.fn(),
   getTrip: vi.fn(),
   getTripStops: vi.fn(),
@@ -77,17 +75,16 @@ function departure(
 }
 
 function service(
-  stop_pk: number,
   route_id: string,
   route_short_name: string,
   trip_headsign: string,
-): StopServiceData {
+  route_sort_order: number | null = null,
+): StopService {
   return {
-    stop_pk,
     route_id,
     route_short_name,
     route_long_name: null,
-    route_sort_order: null,
+    route_sort_order,
     trip_headsign,
   };
 }
@@ -121,7 +118,6 @@ beforeEach(() => {
     stop(11, "EMBR_1", "Embarcadero Platform 1"),
     stop(12, "EMBR_2", "Embarcadero Platform 2"),
   ]);
-  vi.mocked(getStopServices).mockResolvedValue([]);
   vi.mocked(getRoute).mockResolvedValue(null);
   vi.mocked(getRoutes).mockResolvedValue([yellow]);
   vi.mocked(getDeparturesWithRealtime).mockResolvedValue({
@@ -315,6 +311,7 @@ describe("stop search", () => {
     stop_lat: 37.7929,
     stop_lon: -122.3971,
     score: 102,
+    services: [],
   } satisfies StopSearchResult;
 
   it("explains usage without a query or location", async () => {
@@ -328,11 +325,15 @@ describe("stop search", () => {
   });
 
   it("links each match to its departures and lists what it serves", async () => {
-    vi.mocked(searchStops).mockResolvedValue([embarcadero]);
-    vi.mocked(getStopServices).mockResolvedValue([
-      service(10, "YELLOW-S", "Yellow-S", "Antioch"),
-      service(10, "YELLOW-S", "Yellow-S", "SFO / Millbrae"),
-      service(10, "RED-N", "Red-N", "Richmond"),
+    vi.mocked(searchStops).mockResolvedValue([
+      {
+        ...embarcadero,
+        services: [
+          service("RED-N", "Red-N", "Richmond", 2),
+          service("YELLOW-S", "Yellow-S", "SFO / Millbrae", 1),
+          service("YELLOW-S", "Yellow-S", "Antioch", 1),
+        ],
+      },
     ]);
     const { body } = await get("/search.md?q=Embarcadero&agency_id=BA");
     expect(searchStops).toHaveBeenCalledWith({
@@ -372,7 +373,6 @@ describe("stop search", () => {
       "| Embarcadero | Bay Area Rapid Transit (BA) | EMBR |  | no scheduled trips | 90 m |",
     );
     expect(body).not.toContain("16TH");
-    expect(getStopServices).toHaveBeenCalledWith([10]);
   });
 
   it("tells apart same-named stops by direction and caps long lists", async () => {
@@ -383,18 +383,32 @@ describe("stop search", () => {
       stop_name: "The Embarcadero & Bay St",
     };
     vi.mocked(searchStops).mockResolvedValue([
-      { ...muni, stop_pk: 1, stop_id: "14501" },
-      { ...muni, stop_pk: 2, stop_id: "14502" },
-      { ...muni, stop_pk: 3, stop_id: "99999" },
-    ]);
-    vi.mocked(getStopServices).mockResolvedValue([
-      service(1, "F", "F", "Castro"),
-      service(2, "F", "F", "Fisherman`s Wharf"),
-      service(2, "FBUS", "FBUS", "Fisherman`s Wharf"),
-      ...["A", "B", "C", "D", "E", "G", "H"].map((route) =>
-        service(3, route, route, "Downtown"),
-      ),
-      ...["W", "X", "Y", "Z"].map((sign) => service(3, "E", "E", sign)),
+      {
+        ...muni,
+        stop_pk: 1,
+        stop_id: "14501",
+        services: [service("F", "F", "Castro")],
+      },
+      {
+        ...muni,
+        stop_pk: 2,
+        stop_id: "14502",
+        services: [
+          service("FBUS", "FBUS", "Fisherman`s Wharf"),
+          service("F", "F", "Fisherman`s Wharf"),
+        ],
+      },
+      {
+        ...muni,
+        stop_pk: 3,
+        stop_id: "99999",
+        services: [
+          ...["Z", "Y", "X", "W"].map((sign) => service("E", "E", sign)),
+          ...["H", "G", "E", "D", "C", "B", "A"].map((route) =>
+            service(route, route, "Downtown"),
+          ),
+        ],
+      },
     ]);
     const { body } = await get("/search.md?q=embarcadero+bay");
     expect(body).toContain("| 14501 |  | F to Castro |");

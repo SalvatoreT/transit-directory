@@ -8,7 +8,6 @@ import {
   TRIP_COLUMNS,
   buildDeparturesQuery,
   buildStopSearchQuery,
-  buildStopServicesQuery,
   buildTripStopsQuery,
   columnList,
   mergeDeparturesRealtime,
@@ -126,10 +125,11 @@ export interface StopSearchResult {
   stop_lat: number;
   stop_lon: number;
   score: number;
+  // Route and headsign pairs from stop_services, in no particular order.
+  services: StopService[];
 }
 
-export interface StopServiceData {
-  stop_pk: number;
+export interface StopService {
   route_id: string;
   route_short_name: string | null;
   route_long_name: string | null;
@@ -235,20 +235,11 @@ export async function searchStops(
   const result = await getDb()
     .prepare(sql)
     .bind(...params)
-    .all<StopSearchResult>();
-  return result.results;
-}
-
-export async function getStopServices(
-  stopPks: number[],
-): Promise<StopServiceData[]> {
-  if (stopPks.length === 0) return [];
-  const { sql, params } = buildStopServicesQuery(stopPks);
-  const result = await getDb()
-    .prepare(sql)
-    .bind(...params)
-    .all<StopServiceData>();
-  return result.results;
+    .all<Omit<StopSearchResult, "services"> & { services: string | null }>();
+  return result.results.map((row) => ({
+    ...row,
+    services: row.services ? JSON.parse(row.services) : [],
+  }));
 }
 
 export const getStop = cache(

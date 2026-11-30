@@ -8,14 +8,13 @@ import {
   getRouteStops,
   getRoutes,
   getStop,
-  getStopServices,
   getStops,
   getTrip,
   getTripStops,
   searchStops,
   type DeparturesData,
   type RoutesData,
-  type StopServiceData,
+  type StopService,
 } from "../../db";
 import { distanceMeters } from "../../db-queries";
 import { getServiceDay, type ServiceDay } from "../../service-day";
@@ -562,8 +561,17 @@ function formatDistance(meters: number): string {
 }
 
 // "N to Ocean Beach; 30 to Chestnut St or Fishermans Wharf"
-function servesSummary(services: StopServiceData[]): string {
-  const byRoute = Map.groupBy(services, (row) => row.route_id);
+function servesSummary(services: StopService[]): string {
+  const text = (a: string | null, b: string | null) =>
+    (a ?? "").localeCompare(b ?? "", "en", { numeric: true });
+  const sorted = services.toSorted(
+    (a, b) =>
+      (a.route_sort_order ?? -Infinity) - (b.route_sort_order ?? -Infinity) ||
+      text(a.route_short_name, b.route_short_name) ||
+      text(a.route_id, b.route_id) ||
+      text(a.trip_headsign, b.trip_headsign),
+  );
+  const byRoute = Map.groupBy(sorted, (row) => row.route_id);
   const routes = [...byRoute.values()].map((rows) => {
     const headsigns = [
       ...new Set(rows.map((row) => row.trip_headsign).filter(Boolean)),
@@ -648,10 +656,6 @@ export async function searchPage(
           .filter((row) => row.distance <= radiusMeters)
       : rows.map((row) => ({ ...row, distance: null }))
   ).slice(0, SEARCH_RESULTS);
-  const servicesByStop = Map.groupBy(
-    await getStopServices(results.map((row) => row.stop_pk)),
-    (row) => row.stop_pk,
-  );
 
   const described = [
     query ? `"${query}"` : null,
@@ -696,8 +700,7 @@ export async function searchPage(
         `${row.agency_name} (${row.agency_id})`,
         row.stop_id,
         row.stop_code,
-        servesSummary(servicesByStop.get(row.stop_pk) ?? []) ||
-          "no scheduled trips",
+        servesSummary(row.services) || "no scheduled trips",
         ...(near ? [formatDistance(row.distance!)] : []),
         link("departures", `${urls.stop(row.agency_id, row.stop_id)}.md`),
       ]),
