@@ -50,7 +50,7 @@ export function link(text: string, url: string): string {
 function cell(value: string | number | null | undefined): string {
   return String(value ?? "")
     .replace(/\s+/g, " ")
-    .replace(/\|/g, "\\|")
+    .replace(/[|`]/g, "\\$&")
     .trim();
 }
 
