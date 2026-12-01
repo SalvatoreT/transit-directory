@@ -167,6 +167,7 @@ export function buildDeparturesQuery(filter: DeparturesFilter): SqlQuery {
     WHERE ${conditions.join(" AND ")}
       AND st.departure_time >= ?
       AND st.departure_time <= ?
+      AND (st.pickup_type IS NULL OR st.pickup_type <> 1)
       AND (
         EXISTS (
             SELECT 1 FROM calendar c
