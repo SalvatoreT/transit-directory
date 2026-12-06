@@ -3,7 +3,9 @@
   "name": "transit-directory",
   "main": "./worker/index.ts",
   "compatibility_date": "2025-12-20",
-  "preview_urls": true,
+  // Version preview URLs would expose every old version on workers.dev,
+  // outside the zone firewall. PRs only build (see deploy.yml).
+  "preview_urls": false,
   "compatibility_flags": ["nodejs_compat"],
   // Workers Caching: the runtime caches responses in front of the worker based
   // on the Cache-Control headers set in worker/index.ts.
